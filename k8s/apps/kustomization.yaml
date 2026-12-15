@@ -12,17 +12,17 @@ resources:
 - notification.yaml
 - api-gateway.yaml
 
+# Imagem nova (fase 2): "latest" só até o CD correr pela primeira vez e escrever aqui o Git SHA.
 images:
 - name: ghcr.io/francisco3222/ticketmei-api-gateway
-  newTag: 66429486c664051ae29f023a0ea5673cb88b3c2a
+  newTag: 3b911a8da7dd97d721abab8ec02839db525a04a8
 - name: ghcr.io/francisco3222/ticketmei-catalog
-  newTag: 66429486c664051ae29f023a0ea5673cb88b3c2a
-- name: ghcr.io/francisco3222/ticketmei-notification
-  newTag: 66429486c664051ae29f023a0ea5673cb88b3c2a
-- name: ghcr.io/francisco3222/ticketmei-order
-  newTag: 66429486c664051ae29f023a0ea5673cb88b3c2a
-- name: ghcr.io/francisco3222/ticketmei-payment
-  newTag: 66429486c664051ae29f023a0ea5673cb88b3c2a
-# Imagem nova (fase 2): "latest" só até o CD correr pela primeira vez e escrever aqui o Git SHA.
+  newTag: 3b911a8da7dd97d721abab8ec02839db525a04a8
 - name: ghcr.io/francisco3222/ticketmei-inventory
-  newTag: latest
+  newTag: 3b911a8da7dd97d721abab8ec02839db525a04a8
+- name: ghcr.io/francisco3222/ticketmei-notification
+  newTag: 3b911a8da7dd97d721abab8ec02839db525a04a8
+- name: ghcr.io/francisco3222/ticketmei-order
+  newTag: 3b911a8da7dd97d721abab8ec02839db525a04a8
+- name: ghcr.io/francisco3222/ticketmei-payment
+  newTag: 3b911a8da7dd97d721abab8ec02839db525a04a8
