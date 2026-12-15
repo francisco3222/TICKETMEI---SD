@@ -48,6 +48,9 @@ jobs:
       - name: Verificar sintaxe Python
         run: python -m py_compile api-gateway/*.py catalog/app.py order/*.py notification/app.py payment/app.py inventory/app.py
 
+      - name: Instalar dependências do Order (a Saga importa prometheus_client)
+        run: pip install -r order/requirements.txt
+
       - name: Testes unitários (circuit breaker + Saga)
         run: cd order && python -m unittest -v test_circuit_breaker test_saga
 
