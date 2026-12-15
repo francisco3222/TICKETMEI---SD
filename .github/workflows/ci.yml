@@ -1,6 +1,6 @@
 name: CI
 
-# Fases 1 e 2: compila, valida o docker-compose e corre os testes k6.
+# Compila, valida o docker-compose e corre os testes unitários e os testes k6 (smoke, rate limiter, circuit breaker, Saga).
 # Fase 3: também valida os manifestos Kubernetes de /k8s.
 # Corre em pull requests e é chamado pelo cd.yml antes de qualquer build/deploy.
 on:
@@ -23,6 +23,10 @@ jobs:
           curl -sSfL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz | tar xz -C "$HOME/bin"
           curl -sSfL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz -C "$HOME/bin" kubeconform
 
+      - name: A cópia do teste da Saga para o ArgoCD tem de ser igual a k6/saga-test.js
+        run: |
+          cmp k6/saga-test.js k8s-global-tests/saga-test.js || { echo "Corrige com: cp k6/saga-test.js k8s-global-tests/saga-test.js"; exit 1; }
+
       - name: kustomize build + validação dos schemas (cluster local)
         run: kustomize build k8s | kubeconform -strict -summary -kubernetes-version 1.30.0
 
@@ -32,6 +36,9 @@ jobs:
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
+      - name: kustomize build + validação dos schemas (Job do teste da Saga, cluster global)
+        run: kustomize build k8s-global-tests | kubeconform -strict -summary -kubernetes-version 1.30.0
+
   build-and-test:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -39,10 +46,10 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Verificar sintaxe Python
-        run: python -m py_compile api-gateway/*.py catalog/app.py order/*.py notification/app.py payment/app.py
+        run: python -m py_compile api-gateway/*.py catalog/app.py order/*.py notification/app.py payment/app.py inventory/app.py
 
-      - name: Testes unitários do circuit breaker
-        run: cd order && python -m unittest -v test_circuit_breaker
+      - name: Testes unitários (circuit breaker + Saga)
+        run: cd order && python -m unittest -v test_circuit_breaker test_saga
 
       - name: Validar docker-compose.yml
         run: docker compose config --quiet
@@ -85,6 +92,12 @@ jobs:
           check http://localhost:8004/metrics payment_processing_duration_seconds
           check http://localhost:8002/metrics circuit_breaker_state
           check http://localhost:8002/metrics payment_client_requests_total
+          check http://localhost:8005/metrics inventory_available_tickets
+          check http://localhost:8005/metrics inventory_requests_total
+          check http://localhost:8002/metrics saga_transactions_initiated_total
+          check http://localhost:8002/metrics saga_transactions_success_total
+          check http://localhost:8002/metrics saga_transactions_aborted_total
+          check http://localhost:8002/metrics saga_compensations_executed_total
 
       - name: Testes k6 (smoke)
         run: docker compose --profile testing run --rm k6 run smoke-test.js
@@ -101,6 +114,12 @@ jobs:
 
       - name: Circuit breaker (falhas injetadas -> OPEN -> 503 -> HALF_OPEN -> CLOSED)
         run: bash scripts/circuit-breaker-check.sh
+
+      - name: "Saga - 20 bilhetes e 1000 VUs: exatamente 20 compras e dados consistentes"
+        run: docker compose --profile testing run --rm k6 run saga-test.js
+
+      - name: "Saga com compensações - Payment falha 8 s, bilhetes libertados, recupera e vendem-se 20"
+        run: docker compose --profile testing run --rm -e PAYMENT_ERROR_RATE=1 k6 run saga-test.js
 
       - name: Logs em caso de falha
         if: failure()

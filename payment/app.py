@@ -4,6 +4,7 @@ Endpoints
   POST /payments                    {"order_id", "amount"}  -> 201 SUCCESS | 500 FAILED (falha injetada)
   GET  /payments/{id}               detalhes de um pagamento
   GET  /payments?order_id=...       pagamentos de uma compra
+  POST /payments/refund             {"order_id"}  -> reembolso / cancelamento (compensação da Saga, fase 2)
   POST /payments/configure-faults   {"error_rate": 0.8, "latency_ms": 10000}
   GET  /payments/configure-faults   configuração atual das falhas
   GET  /health, GET /metrics
@@ -54,6 +55,13 @@ payment_processing_duration = Histogram(
 payment_fault_error_rate = Gauge("payment_fault_error_rate", "Injected error rate (0-1).")
 payment_fault_latency_seconds = Gauge("payment_fault_latency_seconds", "Injected latency in seconds.")
 payment_amount_total = Counter("payment_amount_euros", "Sum of successfully charged amounts (EUR).")
+payment_refunds = Counter(
+    "payment_refunds",
+    "Pedidos de reembolso/cancelamento da Saga: refunded (havia cobrança), cancelled_in_flight (um pagamento lento "
+    "terminou depois do cancelamento e foi recusado), nothing_to_refund, already_refunded.",
+    ("result",),
+)
+payment_refunded_amount = Counter("payment_refunded_amount_euros", "Soma dos valores reembolsados (EUR).")
 
 # ---------------------------------------------------------------- injeção de falhas
 FAULTS = {
@@ -101,6 +109,7 @@ def configure_faults(payload):
 # ---------------------------------------------------------------- dados (exclusivos deste serviço)
 PAYMENTS = {}               # id -> payment
 SUCCESS_BY_ORDER = {}       # order_id -> payment id (idempotência)
+CANCELLED_ORDERS = set()    # compras canceladas pela Saga: um pagamento tardio para elas é recusado
 DATA_LOCK = threading.Lock()
 
 
@@ -124,6 +133,8 @@ def process_payment(payload):
     order_id = order_id.strip()
 
     with DATA_LOCK:
+        if order_id in CANCELLED_ORDERS:
+            raise ApiError(409, "Order was cancelled by the saga: payment refused")
         existing = SUCCESS_BY_ORDER.get(order_id)
         if existing:
             return 200, dict(PAYMENTS[existing])   # já cobrado: não cobrar duas vezes
@@ -144,6 +155,14 @@ def process_payment(payload):
         "processed_at": datetime.now(timezone.utc).isoformat(),
     }
     with DATA_LOCK:
+        if not failed and order_id in CANCELLED_ORDERS:
+            # O Order desistiu (timeout) e já mandou cancelar enquanto este pagamento "lento" decorria:
+            # não se cobra, senão o cliente pagava sem bilhete.
+            payment["status"] = "FAILED"
+            payment["reason"] = "cancelled_by_saga"
+            PAYMENTS[payment["id"]] = payment
+            payment_refunds.labels("cancelled_in_flight").inc()
+            return 409, dict(payment, error="Order was cancelled by the saga: payment refused")
         if not failed:
             existing = SUCCESS_BY_ORDER.get(order_id)
             if existing:                            # outra tentativa concorrente ganhou
@@ -156,6 +175,36 @@ def process_payment(payload):
         log.info("Payment %s FAILED (injected) for order %s", payment["id"], order_id)
         return 500, dict(payment, error="Payment provider error (injected fault)")
     return 201, dict(payment)
+
+
+def refund_payment(payload):
+    """Compensação da Saga: desfaz a cobrança de uma compra. Idempotente.
+
+    - Se já houve cobrança (SUCCESS): passa a REFUNDED.
+    - Se ainda não houve (o pagamento pode estar lento/em curso): a compra fica na lista de canceladas
+      e qualquer pagamento tardio para ela é recusado (ver process_payment)."""
+    if not isinstance(payload, dict):
+        raise ApiError(400, "Body must be a JSON object")
+    order_id = payload.get("order_id")
+    if not isinstance(order_id, str) or not order_id.strip():
+        raise ApiError(400, "order_id is required")
+    order_id = order_id.strip()
+    with DATA_LOCK:
+        CANCELLED_ORDERS.add(order_id)
+        payment_id = SUCCESS_BY_ORDER.pop(order_id, None)
+        if payment_id:
+            payment = PAYMENTS[payment_id]
+            payment["status"] = "REFUNDED"
+            payment["refunded_at"] = datetime.now(timezone.utc).isoformat()
+            payment_refunds.labels("refunded").inc()
+            payment_refunded_amount.inc(payment["amount"])
+            return 200, dict(payment)
+        already = [p for p in PAYMENTS.values() if p["order_id"] == order_id and p["status"] == "REFUNDED"]
+    if already:
+        payment_refunds.labels("already_refunded").inc()
+        return 200, dict(already[0])
+    payment_refunds.labels("nothing_to_refund").inc()
+    return 200, {"order_id": order_id, "status": "CANCELLED", "detail": "no charge found; late payments will be refused"}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -193,6 +242,13 @@ class PaymentHandler(BaseHTTPRequestHandler):
                 self._json(error.status, {"error": error.message})
             except ValueError as error:
                 self._json(400, {"error": str(error)})
+            return
+        if path == "/payments/refund":
+            try:
+                status, result = refund_payment(self._read_json())
+            except ApiError as error:
+                status, result = error.status, {"error": error.message}
+            self._json(status, result)
             return
         if path != "/payments":
             self._json(404, {"error": "Not found"})
@@ -240,7 +296,9 @@ class Server(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     _publish_fault_gauges()
-    for code in ("200", "201", "400", "500"):
+    for code in ("200", "201", "400", "409", "500"):
         payment_requests.labels(code)
+    for result in ("refunded", "cancelled_in_flight", "nothing_to_refund", "already_refunded"):
+        payment_refunds.labels(result)
     log.info("Payment service listening on :%s (faults=%s)", PORT, FAULTS)
     Server(("0.0.0.0", PORT), PaymentHandler).serve_forever()

@@ -1,10 +1,11 @@
 # Quota do namespace grupo04 no cluster global: limits.cpu TOTAL = 1500m.
 # Os valores do cluster local (2 réplicas do gateway a 500m, etc.) não cabem.
 #
-# Orçamento (limits.cpu):  gateway 200 + catalog 150 + order 300 + payment 200
-#                          + notification 150 + redis 100  = 1100m
-# Sobram 400m para o rolling update: o maior pod novo (order, 300m) cabe enquanto o antigo
-# ainda está a correr, por isso as atualizações automáticas do ArgoCD não ficam bloqueadas.
+# Orçamento (limits.cpu):  gateway 150 + catalog 100 + order 300 + payment 150 + inventory 150
+#                          + notification 100 + redis 100  = 1050m
+# Sobram 450m: chegam para o rolling update (o maior pod novo, o order com 300m, cabe enquanto o
+# antigo ainda corre; assim as atualizações automáticas do ArgoCD não ficam bloqueadas) e para o
+# Job do teste da Saga (k6, 400m) correr sem mexer nos serviços.
 # Gateway e catalog com 1 réplica (o rate limiter continua correto: o contador está no Redis).
 apiVersion: apps/v1
 kind: Deployment
@@ -17,7 +18,7 @@ spec:
         - name: api-gateway
           resources:
             requests: {cpu: 50m, memory: 64Mi}
-            limits: {cpu: 200m, memory: 128Mi}
+            limits: {cpu: 150m, memory: 128Mi}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -30,7 +31,7 @@ spec:
         - name: catalog
           resources:
             requests: {cpu: 30m, memory: 48Mi}
-            limits: {cpu: 150m, memory: 96Mi}
+            limits: {cpu: 100m, memory: 96Mi}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -42,7 +43,7 @@ spec:
         - name: order
           resources:
             requests: {cpu: 50m, memory: 64Mi}
-            limits: {cpu: 300m, memory: 192Mi}
+            limits: {cpu: 300m, memory: 256Mi}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -54,7 +55,19 @@ spec:
         - name: payment
           resources:
             requests: {cpu: 30m, memory: 48Mi}
-            limits: {cpu: 200m, memory: 192Mi}
+            limits: {cpu: 150m, memory: 192Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: inventory}
+spec:
+  template:
+    spec:
+      containers:
+        - name: inventory
+          resources:
+            requests: {cpu: 30m, memory: 48Mi}
+            limits: {cpu: 150m, memory: 128Mi}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -66,4 +79,4 @@ spec:
         - name: notification
           resources:
             requests: {cpu: 30m, memory: 48Mi}
-            limits: {cpu: 150m, memory: 128Mi}
+            limits: {cpu: 100m, memory: 128Mi}

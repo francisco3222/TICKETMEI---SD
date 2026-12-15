@@ -56,13 +56,15 @@ jobs:
               - 'notification/**'
             payment:
               - 'payment/**'
+            inventory:
+              - 'inventory/**'
 
       - name: Lista final de serviços
         id: result
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             if [ "${{ inputs.build_all }}" = "true" ]; then
-              SERVICES='["api-gateway","catalog","order","notification","payment"]'
+              SERVICES='["api-gateway","catalog","order","notification","payment","inventory"]'
             else
               SERVICES='[]'
             fi

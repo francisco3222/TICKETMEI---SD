@@ -1,0 +1,57 @@
+# Inventory: stock de bilhetes por evento (passo 1 da Saga: reserva; compensação: libertação).
+# Só acessível dentro do cluster (ClusterIP).
+# 1 réplica DE PROPÓSITO: o stock está em memória do processo. Com 2 réplicas cada uma teria o seu
+# stock e venderiam-se bilhetes a mais (overbooking). Replicar com segurança exige consenso (Raft, fase 3).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+  labels: {app: inventory}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: inventory}
+  template:
+    metadata:
+      labels: {app: inventory}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8005"
+        prometheus.io/path: /metrics
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: inventory
+          image: ghcr.io/francisco3222/ticketmei-inventory
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {containerPort: 8005, name: http}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          resources:
+            requests: {cpu: 50m, memory: 48Mi}
+            limits: {cpu: 500m, memory: 192Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  labels: {app: inventory}
+spec:
+  selector: {app: inventory}
+  ports:
+    - {name: http, port: 8005, targetPort: http}

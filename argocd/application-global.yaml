@@ -1,6 +1,6 @@
 # Cluster GLOBAL (UMa) – grupo04.
 # Normalmente cria-se pela UI do ArgoCD (http://argocd.10.2.15.161.nip.io, login grupo04):
-#   + NEW APP  ->  Application Name: ticketmei   Project: grupo04
+#   + NEW APP  ->  Application Name: grupo04-ticketmei   Project: grupo04
 #   Sync Policy: Automatic (marcar PRUNE RESOURCES e SELF HEAL)
 #   Repository URL: https://github.com/francisco3222/TICKETMEI---SD.git   Revision: main   Path: k8s-global
 #   Cluster URL: https://kubernetes.default.svc   Namespace: grupo04
@@ -8,7 +8,7 @@
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: ticketmei
+  name: grupo04-ticketmei
   namespace: argocd
 spec:
   project: grupo04

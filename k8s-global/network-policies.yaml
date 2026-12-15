@@ -22,7 +22,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - {key: app, operator: In, values: [api-gateway, catalog, order, payment, notification]}
+      - {key: app, operator: In, values: [api-gateway, catalog, order, payment, notification, inventory]}
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -35,6 +35,7 @@ spec:
         - {protocol: TCP, port: 8002}
         - {protocol: TCP, port: 8003}
         - {protocol: TCP, port: 8004}
+        - {protocol: TCP, port: 8005}
 ---
 # 3) O controlador de Ingress (noutro namespace) pode chegar ao API Gateway – e só a ele:
 #    catalog, order, payment e notification continuam inacessíveis de fora.

@@ -10,3 +10,4 @@ k6
 *.md
 k8s-global
 scripts
+k8s-global-tests

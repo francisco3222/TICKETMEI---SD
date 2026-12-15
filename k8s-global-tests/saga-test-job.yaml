@@ -1,0 +1,47 @@
+# Job do teste k6 da Saga. Hook "Sync" do ArgoCD: cada SYNC apaga o Job anterior e cria um novo.
+# Para o cenário com compensações, mudar PAYMENT_ERROR_RATE para "1" (o Payment falha 8 s e recupera) e sincronizar.
+# Recursos: 400m de CPU cabem na quota do grupo (1500m) porque a aplicação usa 1050m.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: saga-test
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 7200
+  template:
+    metadata:
+      labels: {app: saga-test}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345            # utilizador da imagem grafana/k6
+        runAsGroup: 12345
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: k6
+          image: grafana/k6:0.49.0
+          args: ["run", "--no-usage-report", "/scripts/saga-test.js"]
+          env:
+            - {name: ORDER_URL, value: "http://order:8002"}
+            - {name: INVENTORY_URL, value: "http://inventory:8005"}
+            - {name: PAYMENT_URL, value: "http://payment:8004"}
+            - {name: EVENT_ID, value: "evt-104"}
+            - {name: TICKETS, value: "20"}
+            - {name: BUYERS, value: "1000"}
+            - {name: PAYMENT_ERROR_RATE, value: "0"}     # "1" -> Payment a falhar 100 % durante FAULT_SECONDS
+            - {name: FAULT_SECONDS, value: "8"}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: script, mountPath: /scripts, readOnly: true}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 400m, memory: 768Mi}
+      volumes:
+        - name: script
+          configMap: {name: saga-test-script}

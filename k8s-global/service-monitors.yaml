@@ -77,3 +77,19 @@ spec:
     - port: metrics               # nome da porta no Service de k8s/apps/notification.yaml
       path: /metrics
       interval: 15s
+---
+# ServiceMonitor (template do professor): o Prometheus do cluster recolhe /metrics do inventory
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: inventory-monitor
+  labels:
+    release: kube-prometheus-stack-prometheus   # tem de coincidir com o serviceMonitorSelector do Prometheus
+spec:
+  selector:
+    matchLabels:
+      app: inventory
+  endpoints:
+    - port: http               # nome da porta no Service de k8s/apps/inventory.yaml
+      path: /metrics
+      interval: 15s

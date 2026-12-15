@@ -84,6 +84,9 @@ services:
       # --- Parte II, fase 1: chamada ao Payment protegida por circuit breaker + retry com jitter
       PAYMENT_URL: http://payment:8004
       PAYMENT_TIMEOUT_SECONDS: "2"
+      # --- Parte II, fase 2: Saga (1. reserva no Inventory, 2. pagamento, 3. confirmação)
+      INVENTORY_URL: http://inventory:8005
+      INVENTORY_TIMEOUT_SECONDS: "5"
       CB_FAILURE_RATE_THRESHOLD: "0.5"   # abre com >= 50 % de falhas...
       CB_SLOW_CALL_SECONDS: "1.5"        # ...ou com >= 80 % de pedidos mais lentos que 1,5 s
       CB_SLOW_CALL_RATE_THRESHOLD: "0.8"
@@ -99,8 +102,20 @@ services:
         condition: service_started
       payment:
         condition: service_started
+      inventory:
+        condition: service_started
       rabbitmq:
         condition: service_healthy
+    networks:
+      - ticketmei-net
+
+  inventory:
+    build:
+      context: .
+      dockerfile: inventory/Dockerfile
+    container_name: inventory
+    ports:
+      - "8005:8005"
     networks:
       - ticketmei-net
 

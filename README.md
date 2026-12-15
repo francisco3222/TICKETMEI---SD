@@ -1,305 +1,252 @@
-# TicketMEI – Sistemas Distribuídos 2026/2027
+# TicketMEI – Sistemas Distribuídos 2026/2027 (MEI)
 
-Grupo: Andre · Adelino · Leandro
+Grupo 04: Andre · Adelino · Leandro
 
-Plataforma de venda de bilhetes baseada em microsserviços, orquestrada em Kubernetes
-com CI/CD (GitHub Actions + GHCR + ArgoCD) e monitorização (Prometheus + Grafana).
+Plataforma de venda de bilhetes em **microsserviços**, com **Saga orquestrada**, **circuit breaker + retry com jitter**,
+**rate limiter em Redis**, CI/CD (GitHub Actions → GHCR → ArgoCD) e monitorização (Prometheus + Grafana).
+Corre em **docker-compose**, no **cluster Kubernetes local** e no **cluster global da UMa** (grupo04).
+
+> Guia passo a passo da fase 2 (o que foi feito e porquê): [`docs/guia-fase2.md`](docs/guia-fase2.md)
+
+## Estado do projeto
+
+| Parte | Conteúdo | Estado |
+|---|---|---|
+| Parte I | Catalog, Gateway + rate limiter (Redis), Order, Notification (RabbitMQ), k8s, CI/CD, ArgoCD | feito |
+| Parte II – Fase 1 | Payment com falhas injetáveis, circuit breaker + retry com jitter, teste k6 | feito |
+| Parte II – Fase 2 | **Inventory, Saga orquestrada com compensações, teste k6 (20 bilhetes / 1000 VUs), clusters local e global** | feito |
+| Parte II – Fase 3 | Raft (opcional, 3 réplicas do Inventory) | por fazer |
 
 ## Arquitetura
 
 ```
-cliente ──HTTP──► api-gateway:8000 ──GET──► catalog:8001  (events.json dentro da imagem)
-                   │  (rate limiter ──► redis:6379, 5 POST /orders por s por IP → 429)
-                   │
-                   └──POST/GET──► order:8002 ──GET /events/{id}──► catalog
-                                     │
-                                     ├─ POST /payments ──[circuit breaker + retry c/ jitter]──► payment:8004
-                                     │
-                                     └─ OrderCreated ─► RabbitMQ orders.exchange ─► fila order_created ─► notification:8003
+cliente ─► api-gateway:8000 ─► catalog:8001                     (rate limiter: redis:6379, 5 POST /orders/s por IP → 429)
+                │
+                └─► order:8002  (ORQUESTRADOR DA SAGA)
+                       │ 0. GET /events/{id} ─────────────────────────► catalog      (valida o evento e lê o preço)
+                       │ 1. POST /inventory/reserve  ─────────────────► inventory:8005   compensação: POST /inventory/release
+                       │ 2. POST /payments  [circuit breaker + retry] ─► payment:8004     compensação: POST /payments/refund
+                       └ 3. CONFIRMED + OrderCreated ─► RabbitMQ (orders.exchange) ─► notification:8003 (envia o email)
 ```
 
-| Serviço      | Porta | Endpoints                                         |
-|--------------|-------|---------------------------------------------------|
-| api-gateway  | 8000  | `GET /events`, `GET /events/{id}`, `GET /orders`, `POST /orders`, `GET /orders/{id}`, `GET /health`, `GET /metrics` |
-| catalog      | 8001  | `GET /events`, `GET /events/{id}`, `GET /metrics` |
-| order        | 8002  | `POST /orders`, `GET /orders`, `GET /orders/{id}`, `GET /circuit-breaker`, `GET /health`, `GET /metrics` |
-| payment      | 8004  | `POST /payments`, `GET /payments`, `GET /payments/{id}`, `POST/GET /payments/configure-faults`, `GET /health`, `GET /metrics` (interno: não passa pelo gateway) |
-| notification | 8003  | `GET /metrics` (consumidor RabbitMQ)              |
-| redis        | 6379  | contadores do rate limiter                        |
-| rabbitmq     | 5672 / 15672 / 15692 | AMQP / UI (guest/guest) / métricas  |
-| prometheus   | 9090  |                                                   |
-| grafana      | 3000  | admin/admin – dashboards na pasta *TicketMEI*     |
+Só o API Gateway é público. Inventory e Payment só são acessíveis dentro da rede (docker/cluster).
+
+| Serviço | Porta | Endpoints | Para que serve |
+|---|---|---|---|
+| api-gateway | 8000 | `GET /events`, `GET /events/{id}`, `POST/GET /orders`, `GET /orders/{id}`, `/health`, `/metrics` | entrada única, rate limiter |
+| catalog | 8001 | `GET /events`, `GET /events/{id}`, `/metrics` | lista de eventos e preços |
+| order | 8002 | `POST /orders`, `GET /orders` (filtros `customer_id`, `customer_id_prefix`, `event_id`, `status`), `GET /orders/{id}`, `GET /circuit-breaker`, `/health`, `/metrics` | orquestra a Saga |
+| inventory | 8005 | `POST /inventory/reserve`, `POST /inventory/release`, `GET /inventory/{event_id}`, `GET /inventory`, `POST /inventory/stock`, `/health`, `/metrics` | stock de bilhetes, sem overbooking |
+| payment | 8004 | `POST /payments`, `POST /payments/refund`, `GET /payments[/{id}]`, `POST/GET /payments/configure-faults`, `/health`, `/metrics` | simula cobranças e falhas |
+| notification | 8003 | `/metrics` (consome a fila `order_created`) | email de confirmação (simulado) |
+
+## Saga de checkout (Parte II, fase 2)
+
+O Order é o **orquestrador**: executa os passos por ordem e, se um falhar, desfaz os anteriores.
+
+| Passo | Serviço | Ação | Compensação se falhar a seguir |
+|---|---|---|---|
+| 1 | Inventory | `POST /inventory/reserve` (desconta bilhetes) | `POST /inventory/release` (devolve-os) |
+| 2 | Payment | `POST /payments` (circuit breaker + retry) | `POST /payments/refund` (cancela/reembolsa) |
+| 3 | Order | estado `CONFIRMED` + `OrderCreated` no RabbitMQ | – (último passo) |
+
+| O que acontece | Resposta ao cliente | Compensação |
+|---|---|---|
+| tudo bem | `201` CONFIRMED | – |
+| bilhetes esgotados (passo 1) | `409 {"error":"Not enough tickets available"}` | nada a desfazer |
+| Payment falha / timeout | `502 Payment failed` | liberta bilhetes **e** cancela cobrança |
+| circuito OPEN | `503 {"error":"Payment system unavailable, try again later"}` | liberta bilhetes (Payment nem foi chamado) |
+| Inventory não responde | `503` | liberta por segurança (idempotente) |
+
+Garantias:
+- **Sem overbooking**: o Inventory decide "há stock? desconta" dentro de um único lock.
+- **Idempotência**: reserve/release usam o `order_id`; repetir não desconta nem devolve duas vezes.
+- **Sem cobrar sem bilhete**: se o Payment demorar mais que o timeout e depois acabar, o `refund` deixa a compra
+  marcada como cancelada e essa cobrança tardia é **recusada**.
+- **Compensação que falha** (ex.: Inventory em baixo) fica numa lista e é repetida de 5 em 5 s
+  (métrica `saga_compensations_pending`).
+- `GET /orders/{id}` mostra o **histórico da saga** (cada passo com hora e estado).
+
+Código: `order/saga.py` (lógica, testada sem rede em `order/test_saga.py`), `order/app.py` (ligações HTTP),
+`inventory/app.py`, `payment/app.py` (`/payments/refund`).
+
+### Métricas Prometheus da Saga
+
+| Métrica | O que mede |
+|---|---|
+| `saga_transactions_initiated_total` | checkouts iniciados |
+| `saga_transactions_success_total` | sagas concluídas (CONFIRMED) |
+| `saga_transactions_aborted_total{reason}` | abortadas: `out_of_stock`, `circuit_open`, `payment_failed`, `payment_rejected`, `inventory_unavailable` |
+| `saga_compensations_executed_total{action,outcome}` | compensações: `release_inventory`/`refund_payment` × `success`/`failed` |
+| `saga_duration_seconds{outcome}` | duração: `success`, `compensated`, `rejected`, `compensation_failed` |
+| `saga_step_duration_seconds{step}` | duração de cada passo |
+| `inventory_available_tickets{event_id}` | stock disponível |
+| `inventory_requests_total`, `inventory_reservations_total{result}` | pedidos recebidos e resultado das reservas |
+| `order_uptime_seconds`, `inventory_uptime_seconds`, `up` | tempo ligado (ON) e disponibilidade (`up == 0` = OFF) |
+
+Dashboard: **TicketMEI - Saga & Inventory** (`k8s/monitoring/grafana/dashboards/saga-inventory.json`).
 
 ## Estrutura do repositório
 
 ```
-api-gateway/ catalog/ order/ notification/   código + Dockerfile de cada serviço (build a partir da raiz)
-data/events.json                              dados do Catalog
-k8s/                                          manifestos do cluster LOCAL (o ArgoCD local vigia esta pasta)
-  kustomization.yaml                          ponto de entrada do cluster local
-  apps/kustomization.yaml                     serviços + TAGS das imagens (base partilhada; atualizada pelo CD)
-k8s-global/                                   cluster GLOBAL da UMa (grupo04): reutiliza k8s/apps + Redis,
-                                              ServiceMonitors, NetworkPolicies, Ingress, credenciais via Secret
-  apps/  infra/  monitoring/                  serviços, redis/rabbitmq, prometheus/grafana
-  monitoring/grafana/                         dashboards e provisioning (usados também pelo docker-compose)
-argocd/application.yaml                       Application do ArgoCD local (aplicar uma vez)
-argocd/application-global.yaml                Application do cluster global (criar pela UI do ArgoCD, projeto grupo04)
-.github/workflows/ci.yml                      testes (compose + k6) e validação de /k8s
-.github/workflows/cd.yml                      build por serviço → GHCR (tag = Git SHA) → atualiza /k8s
-k6/                                           load-test, order-test, smoke-test, rate-limit-test
-prometheus/prometheus.yml                     configuração do Prometheus para o docker-compose
+api-gateway/ catalog/ order/ inventory/ payment/ notification/   código + Dockerfile (build a partir da raiz)
+order/circuit_breaker.py  order/saga.py                           circuit breaker/retry e Saga (+ test_*.py)
+inventory/seed.json                                               stock inicial por evento
+data/events.json                                                  dados do Catalog
+docker-compose.yml  prometheus/                                   stack local (compose)
+k8s/                       cluster LOCAL (ArgoCD local vigia esta pasta)
+  apps/                    serviços + TAGS das imagens (partilhado pelos dois clusters; o CD atualiza)
+k8s-global/                cluster GLOBAL (grupo04): reutiliza k8s/apps + Redis, ServiceMonitors,
+                           NetworkPolicies, Ingress, credenciais RabbitMQ via Secret, quotas
+k8s-global-tests/          Job do teste da Saga para correr no cluster global (aplicação ArgoCD manual)
+argocd/                    Applications: application.yaml (local), application-global.yaml,
+                           application-global-tests.yaml
+k6/                        smoke, order, rate-limit, load, circuit-breaker, saga
+scripts/                   circuit-breaker-check.sh, run-saga-test-k8s.sh
+.github/workflows/         ci.yml (testes) e cd.yml (build → GHCR → tags)
+docs/guia-fase2.md         guia passo a passo da fase 2
 ```
 
 ---
 
-## Fases 1 e 2 – Docker Compose
+## 1. Correr localmente com docker-compose (Windows / Mac / Linux)
 
-```bash
+```powershell
 docker compose up -d --build
+docker compose ps                      # todos "running" (rabbitmq "healthy")
+```
+Grafana http://localhost:3000 (admin/admin) · Prometheus http://localhost:9090 · RabbitMQ http://localhost:15672 (guest/guest)
 
-# criar uma compra (máx. 4 bilhetes)  –  PowerShell:
+Comprar um bilhete (PowerShell) e ver o stock:
+```powershell
 Invoke-RestMethod -Method Post -Uri http://localhost:8000/orders -ContentType 'application/json' `
   -Body '{"customer_id":"c1","event_id":"evt-101","quantity":2,"email":"c1@ticketmei.pt"}'
-# -> 201 Created, status CONFIRMED (Parte II: a compra só é confirmada depois do pagamento)
-
-# log das notificações enviadas
-docker compose exec notification cat /app/logs/notifications.log
+Invoke-RestMethod http://localhost:8005/inventory/evt-101
 ```
 
-Testes k6:
-
-```bash
-docker compose --profile testing run --rm k6 run load-test.js        # GET /events (fase 1)
-docker compose --profile testing run --rm k6 run order-test.js       # POST /orders a 4/s (abaixo do limite)
-docker compose --profile testing run --rm k6 run rate-limit-test.js  # 20 POST/s → ~5/s aceites, resto 429
-docker compose --profile testing run --rm k6 run smoke-test.js       # usado no CI
-```
-
----
-
-## Fase 3 – Kubernetes + CI/CD + ArgoCD
-
-### Pipeline
-
-```
-git push main
-   └─► cd.yml
-        1. test               → chama ci.yml (compose + k6 + kustomize/kubeconform)
-        2. changes            → dorny/paths-filter: que serviços mudaram?
-        3. build (matrix)     → só os serviços alterados → ghcr.io/<owner>/ticketmei-<svc>:<git sha>
-        4. update-manifests   → kustomize edit set image … → commit "chore(k8s): deploy <sha> [skip ci]"
-   └─► ArgoCD deteta o commit em k8s/ → sync automático → rolling update no cluster
-```
-
-### Preparação (uma única vez)
-
-1. **Ativar o Kubernetes** – Docker Desktop → Settings → Kubernetes → *Enable Kubernetes*.
-   ```powershell
-   kubectl config use-context docker-desktop
-   docker compose down        # liberta as portas 8000/3000/9090 usadas pelo compose
-   ```
-
-2. **GitHub – permissões do workflow** – no repositório: Settings → Actions → General →
-   *Workflow permissions* → **Read and write permissions** → Save.
-
-3. **Primeiro build de todas as imagens** – Actions → *CD* → *Run workflow* (com *build_all* marcado).
-
-4. **Tornar as imagens públicas** (o GHCR cria-as privadas; sem isto o cluster dá `ImagePullBackOff`):
-   github.com/francisco3222 → *Packages* → para cada `ticketmei-*` → *Package settings* →
-   *Change visibility* → **Public**.
-
-5. **Instalar o ArgoCD**
-   ```powershell
-   kubectl create namespace argocd
-   kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-   kubectl wait --for=condition=available deployment --all -n argocd --timeout=300s
-
-   # password do utilizador admin
-   $p = kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}"
-   [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p))
-
-   # UI em https://localhost:8081 (deixar este terminal aberto)
-   kubectl port-forward svc/argocd-server -n argocd 8081:443
-   ```
-
-6. **Registar a aplicação no ArgoCD** (é o único `kubectl apply` manual de todo o projeto):
-   ```powershell
-   kubectl apply -n argocd -f argocd/application.yaml
-   ```
-
-7. **Verificar**
-   ```powershell
-   kubectl get pods -n ticketmei          # todos Running / READY
-   Invoke-RestMethod http://localhost:8000/events
-   ```
-   Grafana: http://localhost:3000 · Prometheus: http://localhost:9090 · RabbitMQ: http://localhost:15672
-
-### Demonstração
-
-**Atualização automática** – altera por exemplo um preço em `data/events.json`, faz commit e push:
-1. Actions → *CD*: só o `catalog` é construído (os outros serviços não mudaram).
-2. Aparece um commit `chore(k8s): deploy <sha> [skip ci]` que muda a tag em `k8s/kustomization.yaml`.
-3. ArgoCD sincroniza (consulta o Git a cada ~3 min; para ser imediato carregar em *Refresh*).
-4. `kubectl get pods -n ticketmei -w` mostra o rolling update; `http://localhost:8000/events` já mostra o novo preço.
-
-**Rate limiter** (RNF3):
-```powershell
-docker run --rm -v "${PWD}/k6:/scripts" -e BASE_URL=http://host.docker.internal:8000 grafana/k6:0.49.0 run /scripts/rate-limit-test.js
-```
-Resultado esperado: ~5 pedidos/s com 202 e os restantes com **429 Too Many Requests** (+ cabeçalho
-`Retry-After`). No Grafana, dashboard *TicketMei - P1* → painel *Rate limiter*.
-
-### Rate limiter – como funciona
-
-- `api-gateway/ratelimiter.py`: janela fixa de 1 s por IP; contador `ratelimit:/orders:<ip>:<janela>` no Redis,
-  incrementado por um script Lua (`INCR` + `PEXPIRE` atómicos).
-- Está no **Redis** e não em memória porque o gateway corre com **2 réplicas** no Kubernetes:
-  o limite tem de ser global, não por réplica.
-- Se o Redis falhar, o gateway deixa passar os pedidos (*fail-open*) e conta o erro em
-  `gateway_rate_limiter_errors_total`.
-- Limitação conhecida da janela fixa: na fronteira entre duas janelas podem passar até 2× o limite num
-  intervalo curto (uma janela por *sliding window* resolveria isto, com mais custo no Redis).
-- Configurável por variáveis de ambiente: `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`,
-  `RATE_LIMIT_ENABLED`, `TRUST_PROXY_HEADERS`.
-
-### Decisões e limitações
-
-- **Order com 1 réplica**: as compras estão em memória; com 2 réplicas um `GET /orders/{id}` podia ir à réplica
-  errada. Um rollout do Order apaga as compras existentes (escalar exigiria uma base de dados própria do Order).
-- **Notification** pode escalar (`replicas: N`): o RabbitMQ distribui as mensagens (*competing consumers*).
-- **Prometheus no k8s** descobre os pods pela anotação `prometheus.io/scrape` (cada réplica é recolhida à parte)
-  e lê CPU/memória do cAdvisor do kubelet.
-
----
-
-## Parte II – Fase 1: Payment + Circuit Breaker + Retry com jitter
-
-### Fluxo de `POST /orders`
-
-```
-validar ─► Catalog (preço) ─► compra PENDING ─► Payment (dentro do circuit breaker, com retry + jitter)
-   ├─ pagamento OK                     ─► CONFIRMED ─► OrderCreated → orders.exchange ─► 201 Created
-   ├─ Payment falhou (circuito fechado) ─► FAILED                                       ─► 502 {"error":"Payment failed",...}
-   └─ circuito OPEN (fail-fast)         ─► FAILED, fallback sem chamar o Payment        ─► 503 {"error":"Payment system unavailable, try again later"}
-```
-
-### Circuit breaker (`order/circuit_breaker.py`)
-
-| Parâmetro (variável de ambiente) | Valor | Significado |
-|---|---|---|
-| `CB_FAILURE_RATE_THRESHOLD` | 0.5 | abre com ≥ 50 % de falhas (5xx, timeout, ligação recusada)… |
-| `CB_SLOW_CALL_SECONDS` / `CB_SLOW_CALL_RATE_THRESHOLD` | 1.5 s / 0.8 | …ou com ≥ 80 % de chamadas mais lentas que 1,5 s (limite de **latência**) |
-| `CB_WINDOW_SIZE` / `CB_MIN_CALLS` | 20 / 10 | janela deslizante dos últimos 20 pedidos, só decide com ≥ 10 |
-| `CB_OPEN_SECONDS` | 10 | tempo em OPEN antes de passar a HALF-OPEN |
-| `CB_HALF_OPEN_MAX_CALLS` | 3 | pedidos de teste em HALF-OPEN (3 sucessos → CLOSED; 1 falha → OPEN) |
-| `PAYMENT_TIMEOUT_SECONDS` | 2 | timeout de cada chamada ao Payment |
-| `RETRY_MAX_ATTEMPTS` / `RETRY_BASE_DELAY_SECONDS` / `RETRY_MAX_DELAY_SECONDS` | 3 / 0.1 / 1 | retry com *full jitter*: espera `random(0, min(1, 0.1·2^n))` |
-
-- Cada tentativa (incluindo os retries) conta para o circuito; **se o circuito abrir entre tentativas, os retries param logo**.
-- Erros 4xx do Payment não contam para o circuito (o problema é do pedido, não do Payment).
-- **Idempotência**: o Order envia `Idempotency-Key: <order_id>` e o Payment nunca cobra duas vezes a mesma compra
-  (importante com retries: um timeout não quer dizer que a cobrança não aconteceu).
-- Testes unitários: `cd order && python -m unittest -v test_circuit_breaker` (correm no CI).
-
-Métricas: `circuit_breaker_state` (0/1/2), `circuit_breaker_fallbacks_total`, `payment_client_requests_total{status}`,
-`orders_initiated_total{status}`, `circuit_breaker_transitions_total{from_state,to_state}`, `payment_retries_total`;
-no Payment: `payment_requests_total{http_status}`, `payment_processing_duration_seconds`, `payment_fault_error_rate`,
-`payment_fault_latency_seconds`. Dashboard: **TicketMEI - Payment & Circuit Breaker**.
-
-### Injetar falhas no Payment
+### Testes
 
 ```powershell
-# PowerShell (docker-compose: o Payment está em localhost:8004)
+docker compose --profile testing run --rm k6 run smoke-test.js            # ~30 s
+docker compose --profile testing run --rm k6 run order-test.js            # ~1 min
+docker compose --profile testing run --rm k6 run rate-limit-test.js       # ~20 s  (~75 % de 429)
+docker compose --profile testing run --rm k6 run circuit-breaker-test.js  # 5 min (-e FAULT=latency para 10 s de atraso)
+docker compose --profile testing run --rm k6 run saga-test.js             # ~15 s: 20 bilhetes, 1000 VUs
+docker compose --profile testing run --rm -e PAYMENT_ERROR_RATE=1 k6 run saga-test.js   # ~40 s: com compensações
+docker run --rm -v "${PWD}/order:/app" -w /app python:3.12-slim python -m unittest -v test_circuit_breaker test_saga
+```
+
+### Teste da Saga (`k6/saga-test.js`)
+
+1. Configura `evt-104` com **20 bilhetes** (`POST /inventory/stock`).
+2. **1000 VUs** tentam comprar 1 bilhete cada, todos no mesmo instante (vai direto ao Order: o rate limiter do gateway
+   rejeitaria quase tudo com 429).
+3. Valida a **consistência Inventory / Payment / Order**: exatamente 20 CONFIRMED; `disponíveis = total − vendidos`;
+   cada CONFIRMED tem 1 pagamento SUCCESS com o valor certo; nenhum cliente cobrado sem bilhete; nenhuma saga a meio;
+   todas as compras FAILED compensadas. Falha o teste (threshold) se algo falhar.
+4. Compara a latência das sagas `saga_latency_success` / `saga_latency_compensated` / `saga_latency_sold_out`.
+
+Dois cenários: **sem falhas** (20 vendidas, 980 recusadas no passo 1 com 409: nada reservado, nada a compensar) e
+**`PAYMENT_ERROR_RATE=1`** (o Payment falha 8 s e recupera: as reservas são compensadas milhares de vezes, o circuit
+breaker abre, os clientes repetem e no fim há **exatamente 20** vendas, sem bilhetes presos).
+
+> Nota sobre o enunciado: este pede "980 passam por transações compensatórias". Quem fica sem bilhete falha logo no
+> passo 1, antes de existir algo para compensar. As compensações reais acontecem quando o pagamento falha **depois**
+> de reservar, e é isso que o segundo cenário mostra.
+
+### Circuit breaker
+
+Parâmetros (variáveis de ambiente do Order): falhas ≥ 50 % ou chamadas lentas (> 1,5 s) ≥ 80 % na janela de 20
+(mínimo 10) abrem o circuito; 10 s depois passa a semi-aberto (3 pedidos de teste); retry com *full jitter*
+(3 tentativas, 0,1 s base, 1 s máx.) que pára quando o circuito abre. Injetar falhas:
+
+```powershell
 Invoke-RestMethod -Method Post -Uri http://localhost:8004/payments/configure-faults -ContentType 'application/json' -Body '{"error_rate":0.8}'
 Invoke-RestMethod -Method Post -Uri http://localhost:8004/payments/configure-faults -ContentType 'application/json' -Body '{"latency_ms":10000}'
-Invoke-RestMethod -Method Post -Uri http://localhost:8004/payments/configure-faults -ContentType 'application/json' -Body '{"error_rate":0,"latency_ms":0}'   # restaurar
-Invoke-RestMethod http://localhost:8002/circuit-breaker      # estado do circuito
+Invoke-RestMethod -Method Post -Uri http://localhost:8004/payments/configure-faults -ContentType 'application/json' -Body '{"error_rate":0,"latency_ms":0}'
+Invoke-RestMethod http://localhost:8002/circuit-breaker
 ```
-```bash
-# Mac/Linux
-curl -X POST localhost:8004/payments/configure-faults -H 'Content-Type: application/json' -d '{"error_rate":0.8}'
-```
-No Kubernetes o Payment e o Order **não** estão expostos (só o gateway): abrir túneis primeiro
-```bash
-kubectl port-forward -n ticketmei svc/payment 8004:8004
-kubectl port-forward -n ticketmei svc/order 8002:8002     # noutro terminal
-```
-
-### Teste k6 do circuit breaker (50 pedidos/s, degradação a meio)
-
-```bash
-# docker-compose (Windows/Mac/Linux)
-docker compose --profile testing run --rm k6 run circuit-breaker-test.js                    # 80 % HTTP 500
-docker compose --profile testing run --rm -e FAULT=latency k6 run circuit-breaker-test.js   # 10 s de atraso
-
-# Kubernetes (com os dois port-forward acima abertos)
-docker run --rm -v "${PWD}/k6:/scripts" -e BASE_URL=http://host.docker.internal:8002 -e PAYMENT_URL=http://host.docker.internal:8004 grafana/k6:0.49.0 run /scripts/circuit-breaker-test.js
-#   Linux: acrescentar --network host e usar http://localhost:8002 / :8004
-```
-1 min normal → 2 min degradado → 2 min recuperação. O teste vai **diretamente ao Order** (não ao gateway):
-todos os pedidos do k6 saem do mesmo IP e o rate limiter (5/s por IP) rejeitaria 90 % com 429.
-Resultado medido localmente (versão encurtada): degradação com 80 % de erros → **OPEN no mesmo segundo**;
-com 10 s de latência → **OPEN em ~2,2 s** (um timeout); respostas 503 com p95 de 2–25 ms (fail-fast);
-depois de restaurar → HALF-OPEN → CLOSED em ≤ 10 s.
-
-Verificação rápida (≈30 s, também corre no CI): `bash scripts/circuit-breaker-check.sh` (bash / Git Bash).
-
-### Limitações conhecidas
-
-- Payment com **1 réplica**: a configuração de falhas é por processo.
-- Os dados (compras, pagamentos) continuam em memória: um reinício apaga-os.
-- Se o pagamento for aceite mas o RabbitMQ falhar, a compra fica CONFIRMED sem email
-  (a solução robusta seria o padrão *Outbox*).
+Verificação rápida: `bash scripts/circuit-breaker-check.sh`.
 
 ---
 
-## Cluster global (UMa) – grupo04
+## 2. Cluster Kubernetes LOCAL (Mac / Linux / Docker Desktop com Kubernetes a funcionar)
 
-Acesso só dentro da rede da UMa ou por VPN. **As credenciais (ArgoCD, RabbitMQ) nunca vão para o Git**:
-o `.gitignore` bloqueia `*ClusterCredentials*` e `*.docx`, e no cluster as do RabbitMQ vêm do Secret
-`grupo04-user-user-credentials`, que já existe no namespace.
+1. GitHub → Settings → Actions → General → *Workflow permissions* → **Read and write**.
+2. Fazer merge para `main`. O CD (`cd.yml`) corre os testes, constrói as imagens alteradas (amd64 + arm64) e publica no
+   GHCR com tag = Git SHA; depois faz commit das tags em `k8s/apps/kustomization.yaml`.
+   Na primeira vez: Actions → CD → *Run workflow* (build_all).
+3. Em github.com/francisco3222 → *Packages*: pôr cada `ticketmei-*` (incluindo **`ticketmei-inventory`**) em **Public**.
+4. Instalar o ArgoCD e registar a aplicação (uma única vez):
+   ```bash
+   kubectl create namespace argocd
+   kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+   kubectl apply -n argocd -f argocd/application.yaml
+   kubectl get pods -n ticketmei
+   ```
+5. Testar a Saga dentro do cluster (Job k6):
+   ```bash
+   bash scripts/run-saga-test-k8s.sh                              # sem falhas
+   PAYMENT_ERROR_RATE=1 bash scripts/run-saga-test-k8s.sh         # com compensações
+   ```
+   Grafana: `kubectl port-forward -n ticketmei svc/grafana 3000:3000` (dashboards já provisionados).
 
-| | Cluster local (`k8s/`) | Cluster global (`k8s-global/`) |
+## 3. Cluster GLOBAL (UMa, grupo04, rede UMa ou VPN)
+
+As credenciais nunca vão para o Git (`.gitignore` bloqueia `*ClusterCredentials*` e `*.docx`). O RabbitMQ usa o Secret
+`grupo04-user-user-credentials` que já existe no namespace.
+
+| | Local (`k8s/`) | Global (`k8s-global/`) |
 |---|---|---|
-| Namespace | `ticketmei` (criado pelo ArgoCD) | `grupo04` (já existe) |
-| Serviços da app e tags | `k8s/apps` | **os mesmos** (`../k8s/apps`) |
-| RabbitMQ | o nosso | o do cluster, vhost `/grupo04`, credenciais do Secret |
-| Prometheus / Grafana | os nossos | os do cluster: `ServiceMonitor` por serviço + `NetworkPolicy` |
-| Entrada externa | LoadBalancer `localhost:8000` | Ingress `http://grupo04-ticketmei.10.2.15.161.nip.io` |
-| Segurança | — | Pod Security *restricted*: tudo não-root (UID 10001; Redis 999) |
+| Namespace | `ticketmei` | `grupo04` |
+| Serviços e tags | `k8s/apps` | os mesmos (`../k8s/apps`) |
+| RabbitMQ | o nosso | do cluster, vhost `/grupo04` |
+| Prometheus/Grafana | os nossos | do cluster (`ServiceMonitor` + `NetworkPolicy`) |
+| Entrada | LoadBalancer `localhost:8000` | Ingress `http://grupo04-ticketmei.10.2.15.161.nip.io` |
+| Quota | – | `limits.cpu` 1500m → total da app 1050m (`k8s-global/patches/resources.yaml`) |
 
-**Criar a aplicação no ArgoCD global** (uma vez): http://argocd.10.2.15.161.nip.io → login `grupo04` →
-*+ NEW APP* → Name `ticketmei`, Project `grupo04`, Sync *Automatic* (+ *Prune* e *Self Heal*),
-Repository `https://github.com/francisco3222/TICKETMEI---SD.git`, Revision `main`, Path **`k8s-global`**,
-Cluster `https://kubernetes.default.svc`, Namespace `grupo04` → *CREATE*.
-(Equivalente em YAML: `argocd/application-global.yaml`.)
+Passos:
+1. Fazer merge para `main` (o CD constrói **inventory** e **order** e atualiza as tags) e pôr `ticketmei-inventory` em **Public** no GHCR.
+2. A aplicação `grupo04-ticketmei` (path `k8s-global`) já existe no ArgoCD: *REFRESH* → *SYNC*; o inventory aparece sozinho
+   (http://argocd.10.2.15.161.nip.io).
+3. Verificar: `http://grupo04-ticketmei.10.2.15.161.nip.io/events`, e comprar:
+   ```powershell
+   Invoke-RestMethod -Method Post -Uri http://grupo04-ticketmei.10.2.15.161.nip.io/orders -ContentType 'application/json' `
+     -Body '{"customer_id":"c1","event_id":"evt-101","quantity":1,"email":"c1@ticketmei.pt"}'
+   ```
+4. **Teste da Saga no cluster global (sem kubectl)**: ArgoCD → *+ NEW APP* → Name `grupo04-saga-test`, Project `grupo04`,
+   Sync **Manual**, Repository `https://github.com/francisco3222/TICKETMEI---SD.git`, Revision `main`, Path
+   **`k8s-global-tests`**, Cluster `https://kubernetes.default.svc`, Namespace `grupo04` → CREATE → **SYNC**.
+   Abrir o pod `saga-test-…` → **LOGS**: aparece a validação de consistência. Para o cenário com compensações, mudar
+   `PAYMENT_ERROR_RATE` para `"1"` em `k8s-global-tests/saga-test-job.yaml`, push e novo SYNC.
+5. Dashboards: Grafana do cluster (http://grafana.10.2.15.161.nip.io) → *Import* → carregar os 5 JSON de
+   `k8s/monitoring/grafana/dashboards/` e escolher a datasource Prometheus (usam a variável `${datasource}`).
 
-**Verificar**: `http://grupo04-ticketmei.10.2.15.161.nip.io/events` no browser (rede UMa/VPN).
+Um push em `main` atualiza **os dois clusters**: o CD só muda as tags em `k8s/apps/kustomization.yaml`.
 
-**Dashboards**: no Grafana do cluster (http://grafana.10.2.15.161.nip.io) → pasta do grupo → *Import* →
-carregar os JSON de `k8s/monitoring/grafana/dashboards/` e escolher a datasource Prometheus no seletor
-(os dashboards usam a variável `${datasource}`).
+### CI/CD
 
-**NetworkPolicies**: a do template (Prometheus) sozinha *bloquearia* o tráfego entre os nossos serviços —
-quando uma NetworkPolicy seleciona um pod, tudo o que ela não permite é recusado. Por isso há também
-`allow-same-namespace` (os nossos pods entre si) e `allow-ingress-to-gateway` (só o gateway recebe de fora).
+```
+git push main ─► ci.yml (py_compile, testes unitários, compose + /metrics + k6 smoke/rate-limit/CB/Saga,
+                         kustomize + kubeconform dos 3 manifests)
+              ─► cd.yml: paths-filter por serviço ─► build (amd64+arm64) ─► GHCR :<git sha>
+                         ─► kustomize edit set image ─► commit "[skip ci]" ─► ArgoCD sincroniza (rolling update)
+```
 
-**Um push atualiza os dois clusters**: o CD só muda as tags em `k8s/apps/kustomization.yaml`, que é usado
-por `k8s/` e por `k8s-global/`; cada ArgoCD sincroniza o seu.
+## Limitações conhecidas
 
-## Monitorização
-
-- Dashboards provisionados automaticamente (compose e k8s): *Gateway* (inclui rate limiter), *Catalog*,
-  *Order & Notification* (inclui profundidade da fila).
-- Dashboard oficial do RabbitMQ: Grafana → Dashboards → New → Import → ID **10991** → datasource *Prometheus*.
+- Dados em memória (Order, Payment, Inventory): um reinício apaga-os. **Inventory, Order e Payment com 1 réplica**
+  de propósito (várias réplicas teriam stock/compras diferentes); replicar o stock com segurança é a fase 3 (Raft).
+- O Order tem uma lista de compras que só cresce; em testes muito longos convém reiniciá-lo.
+- Se o pagamento for aceite mas o RabbitMQ falhar, a compra fica CONFIRMED sem email (solução: padrão *Outbox*).
+- Teste da Saga no cluster global: o Order tem 0,3 CPU (quota), por isso os tempos de resposta com 1000 VUs são maiores
+  do que no portátil; o resultado (exatamente 20 vendas, dados consistentes) mantém-se.
+- Fase 3 (Raft) não implementada.
 
 ## Utilização de IA
 
 - Descrição base e ficheiros iniciais do enunciado: Google Gemini (fornecido pela docente).
-- Fase 2 (serviços Order e Notification, atualização do API Gateway, docker-compose, provisionamento do Grafana,
-  scripts k6 e workflow GitHub Actions): gerado com apoio do Claude (Anthropic) e revisto pelo grupo.
-- Parte II, fase 1 (serviço Payment, circuit breaker + retry com jitter, testes unitários, script de verificação,
-  teste k6 do circuit breaker, dashboard Grafana, manifestos k8s do Payment, contentores não-root):
+- Fase 2 da Parte I, fase 3 da Parte I (rate limiter, k8s, CD, ArgoCD) e fase 1 da Parte II (Payment, circuit breaker):
   gerado com apoio do Claude (Anthropic) e revisto pelo grupo.
-- Fase 3 (rate limiter com Redis, manifestos Kubernetes, pipeline CD com GHCR, Application do ArgoCD, testes k6
-  do rate limiter): gerado com apoio do Claude (Anthropic) e revisto pelo grupo.
+- Parte II, fase 2 (Inventory, Saga, reembolso no Payment, testes unitários e k6 da Saga, dashboard, manifestos dos
+  dois clusters, Job de teste, CI/CD, este README e o guia): gerado com apoio do Claude (Anthropic) e revisto pelo grupo.

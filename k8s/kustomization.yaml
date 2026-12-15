@@ -37,4 +37,5 @@ configMapGenerator:
   - monitoring/grafana/dashboards/catalog.json
   - monitoring/grafana/dashboards/order-notification.json
   - monitoring/grafana/dashboards/payment-circuit-breaker.json
+  - monitoring/grafana/dashboards/saga-inventory.json
   name: grafana-dashboards

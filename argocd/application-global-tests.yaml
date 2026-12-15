@@ -1,0 +1,22 @@
+# Cluster GLOBAL (UMa) – aplicação SEPARADA só para o teste da Saga (k6 como Job dentro do cluster).
+# Sem sync automático: o teste só corre quando carregamos em SYNC (não corre a cada push).
+#
+# UI do ArgoCD:  + NEW APP -> Application Name: grupo04-saga-test   Project: grupo04
+#   Sync Policy: Manual
+#   Repository URL: https://github.com/francisco3222/TICKETMEI---SD.git   Revision: main   Path: k8s-global-tests
+#   Cluster URL: https://kubernetes.default.svc   Namespace: grupo04
+# Depois: SYNC -> abrir o pod "saga-test-..." -> LOGS (a validação de consistência aparece no fim).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grupo04-saga-test
+  namespace: argocd
+spec:
+  project: grupo04
+  source:
+    repoURL: https://github.com/francisco3222/TICKETMEI---SD.git
+    targetRevision: main
+    path: k8s-global-tests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: grupo04
