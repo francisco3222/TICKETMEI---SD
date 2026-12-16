@@ -77,7 +77,7 @@ def process(body):
         email = message["email"]
     except (json.JSONDecodeError, KeyError, TypeError, UnicodeDecodeError):
         return None, None, "FAILED"
-    time.sleep(EMAIL_DELAY_SECONDS)  # "envio" do email
+    time.sleep(EMAIL_DELAY_SECONDS)  # "envio" 
     return order_id, email, "SENT"
 
 

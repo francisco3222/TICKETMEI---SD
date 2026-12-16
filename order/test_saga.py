@@ -1,4 +1,3 @@
-"""Testes da Saga de checkout, sem rede (correm no CI: cd order && python -m unittest -v test_saga)."""
 
 import unittest
 

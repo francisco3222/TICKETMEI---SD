@@ -1,6 +1,4 @@
-# Job do teste k6 da Saga. Hook "Sync" do ArgoCD: cada SYNC apaga o Job anterior e cria um novo.
-# Para o cenário com compensações, mudar PAYMENT_ERROR_RATE para "1" (o Payment falha 8 s e recupera) e sincronizar.
-# Recursos: 400m de CPU cabem na quota do grupo (1500m) porque a aplicação usa 1050m.
+
 apiVersion: batch/v1
 kind: Job
 metadata:

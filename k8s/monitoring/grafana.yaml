@@ -1,5 +1,4 @@
-# Grafana com datasource e dashboards provisionados a partir de ConfigMaps
-# (gerados pelo kustomization.yaml a partir de k8s/monitoring/grafana/).
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:

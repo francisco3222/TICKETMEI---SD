@@ -1,7 +1,4 @@
-# Único ponto de entrada externo: o API Gateway.
-#   http://grupo04-ticketmei.10.2.15.161.nip.io/events
-# (Mesmo padrão nip.io dos endereços do ArgoCD/Grafana/RabbitMQ do cluster. Usa a IngressClass
-#  por omissão do cluster; se o professor indicar outra, acrescentar spec.ingressClassName.)
+
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

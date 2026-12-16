@@ -1,12 +1,7 @@
 import http from 'k6/http';
 import { check } from 'k6';
 
-// Teste de carga de POST /orders através do API Gateway.
-// Todos os pedidos do k6 saem do MESMO IP, por isso o ritmo fica em 4 compras/s,
-// abaixo do rate limiter (5/s por IP). Para testar o limiter usa rate-limit-test.js.
-//   docker compose --profile testing run --rm k6 run order-test.js
-//   k8s (PowerShell ou bash, na raiz do repo):
-//     docker run --rm -v "${PWD}/k6:/scripts" -e BASE_URL=http://host.docker.internal:8000 grafana/k6:0.49.0 run /scripts/order-test.js
+
 const BASE_URL = __ENV.BASE_URL || 'http://api-gateway:8000';
 const EVENTS = ['evt-101', 'evt-102', 'evt-103', 'evt-104'];
 const RATE = Number(__ENV.RATE || 4);

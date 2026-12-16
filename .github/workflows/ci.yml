@@ -1,7 +1,6 @@
 name: CI
 
 # Compila, valida o docker-compose e corre os testes unitários e os testes k6 (smoke, rate limiter, circuit breaker, Saga).
-# Fase 3: também valida os manifestos Kubernetes de /k8s.
 # Corre em pull requests e é chamado pelo cd.yml antes de qualquer build/deploy.
 on:
   pull_request:

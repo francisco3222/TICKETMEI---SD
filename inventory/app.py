@@ -1,29 +1,3 @@
-"""Inventory service – stock de bilhetes por evento (Parte II, fase 2).
-
-Para que serve: é o serviço que garante que NUNCA se vendem mais bilhetes do que existem
-(sem overbooking). O Order reserva aqui os bilhetes ANTES de cobrar (passo 1 da Saga) e, se o
-pagamento falhar, devolve-os (transação compensatória).
-
-Endpoints
-  POST /inventory/reserve   {"event_id", "quantity", "order_id"} -> 201 reservado | 409 esgotado | 404 evento desconhecido
-  POST /inventory/release   {"order_id"}                          -> 200 libertado (idempotente)
-  GET  /inventory/{event_id}                                      -> stock do evento
-  GET  /inventory                                                 -> stock de todos os eventos
-  POST /inventory/stock     {"event_id", "total_tickets", "reset"?} -> cria/ajusta o stock de um evento
-  GET  /health, GET /metrics
-
-Modelo de dados (enunciado): event_id, total_tickets, available_tickets.
-Guardamos também as reservas (order_id -> event_id, quantity, estado), por duas razões:
-  * IDEMPOTÊNCIA: o Order pode repetir um pedido (retry/timeout). A mesma reserva repetida não
-    desconta duas vezes e a mesma libertação repetida não devolve duas vezes.
-  * AUDITORIA: no fim dos testes confirma-se que stock disponível = total - reservas ativas.
-
-Concorrência: um único Lock protege "verificar stock + descontar", por isso 1000 pedidos em
-simultâneo para 20 bilhetes dão exatamente 20 reservas (as outras recebem 409).
-
-NOTA: os dados estão em memória do processo -> 1 réplica no Kubernetes (réplicas replicadas só
-com consenso, que é a fase 3/Raft).
-"""
 
 import json
 import logging

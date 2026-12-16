@@ -4,7 +4,7 @@ metadata:
   name: catalog
   labels: {app: catalog}
 spec:
-  replicas: 2               # sem estado (events.json está dentro da imagem)
+  replicas: 2             
   strategy:
     type: RollingUpdate
     rollingUpdate: {maxUnavailable: 0, maxSurge: 1}

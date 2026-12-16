@@ -1,21 +1,3 @@
-"""Rate limiter distribuído baseado em Redis (RNF3).
-
-Algoritmo: janela fixa por IP de cliente.
-  - Cada IP tem um contador por janela (por defeito 1 s) guardado no Redis:
-      chave = ratelimit:<endpoint>:<ip>:<n.º da janela>
-  - INCR + PEXPIRE são executados num script Lua, por isso a operação é atómica
-    mesmo com várias réplicas do API Gateway a partilhar o mesmo Redis.
-  - Se o contador passar o limite, o pedido é rejeitado com HTTP 429.
-
-Porque Redis e não um dicionário em memória? No Kubernetes o gateway corre com
-várias réplicas; um contador em memória seria por réplica, e um cliente podia
-fazer N x limite pedidos. Com Redis o limite é global.
-
-Se o Redis estiver em baixo o limiter "falha aberto" (deixa passar) para não
-derrubar a loja inteira; o erro fica registado na métrica
-gateway_rate_limiter_errors_total.
-"""
-
 import math
 import time
 

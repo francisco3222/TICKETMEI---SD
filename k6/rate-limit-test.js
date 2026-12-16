@@ -2,11 +2,7 @@ import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Rate } from 'k6/metrics';
 
-// Demonstração do rate limiter (RNF3): 20 POST /orders por segundo a partir de um só IP.
-// Esperado: ~5/s aceites (201) e o resto rejeitado com 429 Too Many Requests.
-//   docker compose --profile testing run --rm k6 run rate-limit-test.js
-//   k8s (PowerShell ou bash, na raiz do repo):
-//     docker run --rm -v "${PWD}/k6:/scripts" -e BASE_URL=http://host.docker.internal:8000 grafana/k6:0.49.0 run /scripts/rate-limit-test.js
+
 const BASE_URL = __ENV.BASE_URL || 'http://api-gateway:8000';
 
 const accepted = new Counter('orders_accepted');

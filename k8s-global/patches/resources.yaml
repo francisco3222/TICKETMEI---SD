@@ -1,12 +1,4 @@
-# Quota do namespace grupo04 no cluster global: limits.cpu TOTAL = 1500m.
-# Os valores do cluster local (2 réplicas do gateway a 500m, etc.) não cabem.
-#
-# Orçamento (limits.cpu):  gateway 150 + catalog 100 + order 300 + payment 150 + inventory 150
-#                          + notification 100 + redis 100  = 1050m
-# Sobram 450m: chegam para o rolling update (o maior pod novo, o order com 300m, cabe enquanto o
-# antigo ainda corre; assim as atualizações automáticas do ArgoCD não ficam bloqueadas) e para o
-# Job do teste da Saga (k6, 400m) correr sem mexer nos serviços.
-# Gateway e catalog com 1 réplica (o rate limiter continua correto: o contador está no Redis).
+
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: api-gateway}

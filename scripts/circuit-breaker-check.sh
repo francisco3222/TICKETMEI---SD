@@ -1,7 +1,4 @@
-#!/usr/bin/env bash
-# Verificação rápida (≈30 s) do circuit breaker, usada no CI e útil na demonstração.
-#   ORDER_URL=http://localhost:8002 PAYMENT_URL=http://localhost:8004 ./scripts/circuit-breaker-check.sh
-# No Kubernetes:  kubectl port-forward -n ticketmei svc/order 8002:8002  (e svc/payment 8004:8004)
+s
 set -euo pipefail
 ORDER_URL=${ORDER_URL:-http://localhost:8002}
 PAYMENT_URL=${PAYMENT_URL:-http://localhost:8004}

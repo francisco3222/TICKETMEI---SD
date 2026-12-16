@@ -1,4 +1,3 @@
-"""Testes do circuit breaker e do retry com jitter (correm no CI: python -m unittest)."""
 
 import unittest
 

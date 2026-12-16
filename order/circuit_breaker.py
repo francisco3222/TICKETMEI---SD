@@ -1,23 +1,3 @@
-"""Circuit breaker + retry com jitter para as chamadas Order -> Payment (RNF4).
-
-Estados (gauge circuit_breaker_state):
-  0 CLOSED     – os pedidos passam; cada resultado entra numa janela deslizante.
-  1 OPEN       – fail-fast: nenhum pedido chega ao Payment; executa-se o fallback.
-  2 HALF_OPEN  – depois de open_seconds deixa passar poucos pedidos de teste.
-
-Quando abre (CLOSED -> OPEN), olhando para os últimos `window_size` pedidos
-(e só depois de pelo menos `min_calls`):
-  - taxa de falhas  >= failure_rate_threshold   (erro 5xx, timeout, ligação recusada), OU
-  - taxa de pedidos lentos >= slow_call_rate_threshold (mais lentos que slow_call_seconds,
-    mesmo que tenham tido sucesso)  -> limite de LATÊNCIA.
-
-HALF_OPEN: permite `half_open_max_calls` pedidos de teste.
-  - todos com sucesso -> CLOSED;   - um falha -> OPEN outra vez (novo período de espera).
-
-Retry com jitter ("full jitter"): uma tentativa falhada é repetida depois de
-random(0, min(cap, base * 2^tentativa)) segundos, até `max_attempts`. Cada tentativa
-conta para o circuit breaker; se ele abrir entre tentativas, os retries param logo.
-"""
 
 import random
 import threading

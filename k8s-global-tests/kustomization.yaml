@@ -1,9 +1,4 @@
-# Teste da Saga (k6) a correr DENTRO do cluster global, sem kubectl: sincronizar a aplicação ArgoCD
-# "grupo04-saga-test" (SYNC) cria o Job; os resultados vêem-se nos logs do pod, na própria UI do ArgoCD.
-# Não faz parte da aplicação principal (k8s-global/), por isso um push nunca dispara o teste.
-#
-# saga-test.js é uma CÓPIA de k6/saga-test.js (o kustomize não deixa ler ficheiros fora desta pasta).
-# O CI falha se as duas cópias forem diferentes: ao alterar uma, copiar para a outra.
+
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 

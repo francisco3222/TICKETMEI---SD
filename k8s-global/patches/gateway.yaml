@@ -1,4 +1,4 @@
-# No cluster global o gateway fica atrás do Ingress: Service interno (ClusterIP).
+
 apiVersion: v1
 kind: Service
 metadata:
@@ -6,8 +6,7 @@ metadata:
 spec:
   type: ClusterIP
 ---
-# Atrás do Ingress todos os pedidos chegam com o IP do controlador de ingress;
-# o IP real do cliente vem no X-Forwarded-For (o gateway usa a última entrada, a do proxy).
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:

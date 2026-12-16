@@ -1,28 +1,3 @@
-"""Saga ORQUESTRADA do checkout (Parte II, fase 2, RNF6).
-
-O Order é o ORQUESTRADOR: é ele que diz, passo a passo, o que cada serviço faz e que desfaz
-o que já foi feito se algum passo falhar (não há transações distribuídas / 2PC).
-
-    Passo 1  Inventory  POST /inventory/reserve   reserva os bilhetes          (compensação: /inventory/release)
-    Passo 2  Payment    POST /payments            cobra o cliente               (compensação: /payments/refund)
-    Passo 3  Order      CONFIRMED + OrderCreated  confirma a compra (sem compensação: é o último passo)
-
-    reserva falha (esgotado)      -> ABORTA. Nada foi feito, nada a compensar.
-    pagamento falha / circuito OPEN -> COMPENSA: liberta os bilhetes (e cancela/reembolsa a cobrança, se o
-                                      Payment chegou a ser chamado) -> ABORTA.
-
-Este ficheiro só tem a lógica da Saga. As chamadas HTTP e os dados estão em app.py e entram como funções
-(`SagaSteps`), o que permite testar a Saga sem rede (test_saga.py).
-
-Métricas Prometheus (nomes do enunciado + extras):
-  saga_transactions_initiated_total   sagas iniciadas
-  saga_transactions_success_total     sagas concluídas com sucesso (compra CONFIRMED)
-  saga_transactions_aborted_total     sagas abortadas, por motivo (reason)
-  saga_compensations_executed_total   compensações executadas, por ação e resultado (success|failed)
-  saga_duration_seconds               duração da saga por desfecho (success|compensated|rejected|compensation_failed)
-  saga_step_duration_seconds          duração de cada passo (reserve, payment, confirm, compensate)
-  saga_compensations_pending          compensações que falharam e estão à espera de nova tentativa
-"""
 
 import logging
 import random

@@ -2,16 +2,6 @@ import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
 
-// Parte II – Fase 1: teste do circuit breaker Order -> Payment.
-//   - carga constante de 50 POST /orders por segundo durante 5 min;
-//   - ao fim de 1 min injeta degradação no Payment durante 2 min (FAULT=errors: 80 % HTTP 500,
-//     FAULT=latency: 10 s de atraso) e depois restaura;
-//   - acompanhar no Grafana (dashboard "TicketMEI - Payment & Circuit Breaker") a transição
-//     CLOSED -> OPEN, a queda de latência com o fail-fast e o regresso HALF-OPEN -> CLOSED.
-//
-// Vai DIRETAMENTE ao Order (não ao gateway): todos os pedidos do k6 saem do mesmo IP e o
-// rate limiter do gateway (5/s por IP) rejeitaria 90 % deles com 429.
-//
 //   docker compose:  docker compose --profile testing run --rm k6 run circuit-breaker-test.js
 //                    docker compose --profile testing run --rm -e FAULT=latency k6 run circuit-breaker-test.js
 //   Kubernetes:      kubectl port-forward -n ticketmei svc/order 8002:8002

@@ -1,11 +1,9 @@
-# Configuração do Prometheus para o Kubernetes.
-# (O docker-compose continua a usar prometheus/prometheus.yml com alvos estáticos.)
+
 global:
   scrape_interval: 5s
 
 scrape_configs:
-  # Descobre automaticamente todos os pods do namespace com a anotação prometheus.io/scrape: "true".
-  # Com várias réplicas (ex.: 2x api-gateway) cada pod é recolhido separadamente.
+
   - job_name: ticketmei-pods
     kubernetes_sd_configs:
       - role: pod

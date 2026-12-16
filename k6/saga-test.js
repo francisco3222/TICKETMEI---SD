@@ -2,28 +2,7 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
 
-// Parte II – Fase 2: teste da Saga de checkout (Inventory -> Payment -> Order).
-//
-// O que faz
-//   1. (setup)   configura um evento com apenas 20 bilhetes no Inventory e, opcionalmente, injeta falhas no Payment;
-//   2. (teste)   1000 VUs compram 1 bilhete cada, TODOS NO MESMO INSTANTE (shared-iterations, 1000 VUs a arrancar juntos);
-//   3. (teardown) valida a consistência entre as bases de dados do Inventory, do Payment e do Order e compara a
-//                 latência das sagas bem-sucedidas com as compensadas.
-//
-// Resultado esperado: EXATAMENTE 20 compras CONFIRMED, nunca mais (sem overbooking).
-//   - Sem falhas no Payment (por defeito): as 980 restantes são recusadas no passo 1 (409, esgotado). Nada foi reservado,
-//     por isso não há nada a compensar.
-//   - Com PAYMENT_ERROR_RATE=1 (o Payment falha 100 % durante FAULT_SECONDS=8 s e depois recupera): os pagamentos falham
-//     DEPOIS de reservar -> a Saga executa as compensações (liberta o bilhete e cancela a cobrança) e o circuit breaker
-//     abre. Quem teve o pagamento recusado tenta de novo (como um cliente faria) até o Payment recuperar, por isso no fim
-//     continuam a ser exatamente 20 compras, sem bilhetes presos nem clientes cobrados sem bilhete.
-//
-// Vai DIRETAMENTE ao Order/Inventory/Payment (não ao gateway): todos os pedidos do k6 saem do mesmo IP e o rate limiter
-// do gateway (5/s por IP) rejeitaria quase tudo com 429.
-//
-//   docker compose:  docker compose --profile testing run --rm k6 run saga-test.js
-//                    docker compose --profile testing run --rm -e PAYMENT_ERROR_RATE=1 k6 run saga-test.js
-//   Kubernetes:      bash scripts/run-saga-test-k8s.sh            (corre como Job dentro do cluster; ver README)
+
 
 const ORDER_URL = __ENV.ORDER_URL || 'http://order:8002';
 const INVENTORY_URL = __ENV.INVENTORY_URL || 'http://inventory:8005';

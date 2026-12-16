@@ -1,26 +1,4 @@
-"""Order service – orquestrador do checkout (Saga) – porta 8002.
 
-Para que serve: recebe as compras (POST /orders) e coordena os outros serviços, passo a passo:
-    1. Inventory  reserva os bilhetes            (se esgotado -> 409, acaba aqui)
-    2. Payment    cobra o cliente                (com circuit breaker + retry com jitter)
-    3. Order      confirma (CONFIRMED) e publica OrderCreated no RabbitMQ (-> Notification envia o email)
-  Se o passo 2 falhar, a Saga COMPENSA: devolve os bilhetes ao Inventory e cancela a cobrança no Payment.
-  (a lógica da Saga está em saga.py; o circuit breaker em circuit_breaker.py)
-
-Endpoints: POST /orders · GET /orders (filtros: customer_id, customer_id_prefix, event_id, status)
-           GET /orders/{id} (inclui o histórico da saga) · GET /circuit-breaker · GET /health · GET /metrics
-
-Métricas Prometheus mais úteis (o que medem):
-  order_requests_total{method,endpoint,http_status}   nº de pedidos RECEBIDOS pelo Order, por código HTTP
-  order_request_duration_seconds                       tempo a responder (latência)
-  orders_initiated_total{status}                       compras terminadas: CONFIRMED ou FAILED
-  circuit_breaker_state                                0 fechado, 1 aberto, 2 semi-aberto
-  payment_client_requests_total{status}                pedidos que o Order FEZ ao Payment (não conta com o circuito aberto)
-  inventory_client_requests_total{operation,status}    pedidos que o Order FEZ ao Inventory (reserve/release)
-  saga_*                                               ver saga.py
-  order_uptime_seconds                                 há quanto tempo o serviço está ligado (tempo ON)
-  (o tempo OFF vê-se no Prometheus com up == 0)
-"""
 import json
 import logging
 import os

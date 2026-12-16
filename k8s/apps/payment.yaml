@@ -1,7 +1,4 @@
-# Payment: simula um sistema de pagamentos externo com injeção de falhas.
-# Só acessível dentro do cluster (ClusterIP): os clientes não falam com o Payment diretamente.
-# 1 réplica DE PROPÓSITO: a configuração de falhas (POST /payments/configure-faults) é por
-# processo; com 2 réplicas só metade dos pedidos ficaria degradada.
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:

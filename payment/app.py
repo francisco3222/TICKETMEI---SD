@@ -1,21 +1,3 @@
-"""Payment service – simula um sistema de pagamentos externo, com injeção de falhas.
-
-Endpoints
-  POST /payments                    {"order_id", "amount"}  -> 201 SUCCESS | 500 FAILED (falha injetada)
-  GET  /payments/{id}               detalhes de um pagamento
-  GET  /payments?order_id=...       pagamentos de uma compra
-  POST /payments/refund             {"order_id"}  -> reembolso / cancelamento (compensação da Saga, fase 2)
-  POST /payments/configure-faults   {"error_rate": 0.8, "latency_ms": 10000}
-  GET  /payments/configure-faults   configuração atual das falhas
-  GET  /health, GET /metrics
-
-Idempotência: o Order repete pedidos (retry). Se a 1.ª tentativa chegou a cobrar mas a resposta
-se perdeu (timeout), a 2.ª não pode cobrar outra vez. Por isso um pagamento SUCCESS já existente
-para o mesmo order_id é devolvido (200) em vez de criar outro.
-
-NOTA: a configuração de falhas é por processo. No Kubernetes o Payment corre com 1 réplica para
-que POST /payments/configure-faults afete todos os pedidos.
-"""
 
 import json
 import logging
@@ -41,7 +23,7 @@ log = logging.getLogger("payment")
 # uma stack mais pequena mantém a memória baixa.
 threading.stack_size(512 * 1024)
 
-# ---------------------------------------------------------------- métricas (pedidas no enunciado + extra)
+# ---------------------------------------------------------------- métricas 
 payment_requests = Counter(
     "payment_requests",
     "Requests to POST /payments, by HTTP status returned.",

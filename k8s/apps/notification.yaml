@@ -1,5 +1,4 @@
-# Notification: consumidor da fila order_created. Pode escalar (competing consumers):
-#   o RabbitMQ distribui as mensagens entre as réplicas.
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:

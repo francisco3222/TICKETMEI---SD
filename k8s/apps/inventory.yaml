@@ -1,7 +1,4 @@
-# Inventory: stock de bilhetes por evento (passo 1 da Saga: reserva; compensação: libertação).
-# Só acessível dentro do cluster (ClusterIP).
-# 1 réplica DE PROPÓSITO: o stock está em memória do processo. Com 2 réplicas cada uma teria o seu
-# stock e venderiam-se bilhetes a mais (overbooking). Replicar com segurança exige consenso (Raft, fase 3).
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:

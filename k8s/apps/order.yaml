@@ -1,6 +1,4 @@
-# Order: 1 réplica DE PROPÓSITO. As compras estão em memória no processo;
-# com 2 réplicas, GET /orders/{id} podia ir parar à réplica que não tem a compra.
-# (Para escalar seria preciso uma base de dados própria do Order.)
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:

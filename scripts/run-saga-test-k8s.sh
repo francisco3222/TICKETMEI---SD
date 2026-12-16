@@ -1,10 +1,4 @@
-#!/usr/bin/env bash
-# Corre o teste k6 da Saga (1000 VUs, 20 bilhetes) como Job DENTRO de um cluster Kubernetes onde se tem kubectl
-# (cluster local: Docker Desktop / k3s / k3d / Mac). No cluster global usa-se a aplicação ArgoCD
-# "grupo04-saga-test" (ver README), porque aí não precisamos de kubectl.
-#
-#   bash scripts/run-saga-test-k8s.sh                      # namespace ticketmei, sem falhas no Payment
-#   NS=ticketmei PAYMENT_ERROR_RATE=1 bash scripts/run-saga-test-k8s.sh   # com compensações
+
 set -euo pipefail
 NS=${NS:-ticketmei}
 PAYMENT_ERROR_RATE=${PAYMENT_ERROR_RATE:-0}
